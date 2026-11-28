@@ -1,0 +1,78 @@
+List and start conversations through the connection's backend
+
+On Enterprise the conversation list is the app server's, not an agent-server's:
+`/api/conversations/search` does not exist there, and a new conversation is a
+start task that brings up a sandbox, not a POST to an agent-server with the
+laptop's agent profile.
+
+At 47f815b `ConversationListScreen` calls `searchConversations` and
+`createConversation` from api/agent-server.ts with the connection's host and
+key, and builds the new conversation's summary itself.
+
+The screen calls `listConversations` and `startConversation` (overlay,
+src/enterprise/backend.ts) with the whole connection. They keep upstream's calls
+for an agent-server connection and use `/api/v1/app-conversations/search` and
+`POST /api/v1/app-conversations` + `/start-tasks` for Enterprise.
+`startConversation` returns the summary, so the screen no longer builds one.
+The load error names Enterprise when that is what failed.
+
+To test: the list shows the same conversations as Canvas on the web, newest
+first. New Chat shows "Creating…" until the sandbox is up, then opens the chat.
+Index: b/lib/openhands-mobile/src/screens/ConversationListScreen.tsx
+===================================================================
+--- a/lib/openhands-mobile/src/screens/ConversationListScreen.tsx
++++ b/lib/openhands-mobile/src/screens/ConversationListScreen.tsx
+@@ -9,13 +9,14 @@ import {
+   View,
+ } from "react-native";
+ import { SafeAreaView } from "react-native-safe-area-context";
+-import {
+-  AgentServerError,
+-  createConversation,
+-  searchConversations,
+-} from "../api/agent-server";
++import { AgentServerError } from "../api/agent-server";
+ import type { ConversationSummary } from "../api/types";
+ import { useAppState } from "../context/app-state";
++import {
++  isEnterprise,
++  listConversations,
++  startConversation,
++} from "../enterprise/backend";
+ import { colors, layout, radius, space, textBase, typeScale } from "../theme";
+ import { ConversationRow } from "../ui/conversation-row";
+ import {
+@@ -56,13 +57,15 @@ export function ConversationListScreen({
+     if (!connection) return;
+     setError(null);
+     try {
+-      const page = await searchConversations(connection.host, connection.apiKey);
++      const page = await listConversations(connection);
+       setItems(page.items);
+     } catch (caught) {
+       setError(
+         caught instanceof AgentServerError
+           ? caught.message
+-          : "Could not load conversations. Is OpenHands still running?",
++          : isEnterprise(connection)
++            ? "Could not load conversations. Check the connection to OpenHands Enterprise."
++            : "Could not load conversations. Is OpenHands still running?",
+       );
+     } finally {
+       setLoading(false);
+@@ -79,14 +82,7 @@ export function ConversationListScreen({
+     setCreating(true);
+     setError(null);
+     try {
+-      const created = await createConversation(connection.host, connection.apiKey);
+-      openChat({
+-        id: created.id,
+-        title: created.title ?? "New conversation",
+-        createdAt: new Date().toISOString(),
+-        updatedAt: new Date().toISOString(),
+-        executionStatus: null,
+-      });
++      openChat(await startConversation(connection));
+       onOpenConversation?.();
+     } catch (caught) {
+       setError(

@@ -1,0 +1,10 @@
+.DS_Store
+node_modules
+
+# Quilt's internal data.
+/.pc
+/patches/*.diff~
+
+# Local-only overrides (Apple team, EAS project, another Enterprise host).
+/mise.local.toml
+/mise.local.lock

@@ -1,0 +1,42 @@
+# quilt is in neither the mise registry nor the pkgx pantry:
+# `brew install quilt` / `apt-get install quilt`. Xcode comes from the App Store.
+min_version = "2026.7.12"
+
+[settings]
+lockfile = true
+
+[tools]
+bats = "1.14.0"
+cocoapods = "1.17.0"
+jq = "1.8.2"
+node = "26.13.1"
+"npm:eas-cli" = "27.11.0"
+shellcheck = "0.11.0"
+shfmt = "3.14.1"
+
+[env]
+# Pins quilt's diff prefix to a/ b/, so the bytes it writes do not depend on
+# the directory name of the checkout.
+QUILTRC = "{{config_root}}/.quiltrc"
+# Read by overlay/app.config.ts. Override in mise.local.toml, together with
+# APPLE_TEAM_ID and EAS_PROJECT_ID.
+OHM_IOS_BUNDLE_ID = "net.astrateam.openhands"
+# Metro inlines EXPO_PUBLIC_* into the bundle: the sign-in screen's default host.
+EXPO_PUBLIC_ENTERPRISE_HOST = "https://oh.astrateam.net"
+
+[hooks]
+enter = ["mise install"]
+
+# Leaf tasks are scripts under .mise/tasks/, auto-discovered. Only the DAGs live here.
+
+[tasks.check]
+description = "Everything that gates a push"
+# test:series pops and pushes the series, so it runs alone before the tree is read.
+run = ["mise run test:series", "mise run up", "mise run test:types", "mise run lint"]
+
+[tasks.lint]
+description = "Shell scripts of this repo"
+run = [
+  "shellcheck -x .mise/lib.sh .mise/tasks/*.sh .mise/tasks/*/*.sh",
+  "shfmt -d -i 2 -bn -ci -sr .mise/lib.sh .mise/tasks/*.sh .mise/tasks/*/*.sh",
+]

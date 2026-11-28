@@ -1,0 +1,149 @@
+Chat over the conversation's own sandbox
+
+On Enterprise a conversation runs in its own sandbox: the live socket and new
+messages go to that sandbox's agent-server with its session key, and the sandbox
+may be paused and need resuming first. History is the app server's and is
+readable while the sandbox sleeps, so it should not wait for the resume.
+
+At 47f815b `ChatScreen` sends every request — history, socket, send — to the
+connection's host with the connection's key.
+
+History comes from `loadHistory` (overlay, src/enterprise/backend.ts): upstream's
+`searchEvents` for an agent-server, `/api/v1/conversation/{id}/events/search`
+for Enterprise. The socket and `sendMessage` use the endpoint from
+`useSandboxEndpoint` (overlay), which is the connection itself for an
+agent-server and, for Enterprise, the sandbox host taken from
+`conversation_url`, after `POST /api/v1/sandboxes/{id}/resume` when it is not
+RUNNING. Until the endpoint is ready the composer is disabled and a line says
+the sandbox is starting; a failure shows its message.
+
+To test: open a conversation whose sandbox is paused. History shows at once,
+"Starting the sandbox…" appears, then the status turns Live and a sent message
+gets an answer.
+Index: b/lib/openhands-mobile/src/screens/ChatScreen.tsx
+===================================================================
+--- a/lib/openhands-mobile/src/screens/ChatScreen.tsx
++++ b/lib/openhands-mobile/src/screens/ChatScreen.tsx
+@@ -13,12 +13,13 @@ import {
+   AgentServerError,
+   eventText,
+   isUserMessage,
+-  searchEvents,
+   sendMessage,
+ } from "../api/agent-server";
+ import type { AgentEvent, ConversationSummary } from "../api/types";
+ import { mapEventToRows, type ChatRow } from "../chat/map-event";
+ import { useAppState } from "../context/app-state";
++import { loadHistory } from "../enterprise/backend";
++import { useSandboxEndpoint } from "../enterprise/use-sandbox-endpoint";
+ import { useConversationSocket } from "../hooks/useConversationSocket";
+ import { colors, layout, space, textBase, typeScale } from "../theme";
+ import { CanvasPanel } from "../ui/canvas-panel";
+@@ -74,6 +75,8 @@ export function ChatScreen({
+   const [panelOpen, setPanelOpen] = React.useState(false);
+   const [canvasTab, setCanvasTab] = React.useState<CanvasTab>(DEFAULT_CANVAS_TAB);
+   const listRef = React.useRef<FlatList<ChatRow>>(null);
++  const sandbox = useSandboxEndpoint(connection, conversation.id);
++  const endpoint = sandbox.status === "ready" ? sandbox.endpoint : null;
+ 
+   React.useEffect(() => {
+     if (!panelOpen || Platform.OS !== "web") return undefined;
+@@ -92,12 +95,9 @@ export function ChatScreen({
+     setSocketAnchor(null);
+     void (async () => {
+       try {
+-        const page = await searchEvents(
+-          connection.host,
+-          connection.apiKey,
+-          conversation.id,
+-          { limit: HISTORY_PAGE_SIZE },
+-        );
++        const page = await loadHistory(connection, conversation.id, {
++          limit: HISTORY_PAGE_SIZE,
++        });
+         if (cancelled) return;
+         const chronological = [...page.items].reverse();
+         setEvents(chronological);
+@@ -126,11 +126,11 @@ export function ChatScreen({
+   }, [connection, conversation.id]);
+ 
+   useConversationSocket({
+-    host: connection?.host ?? "",
+-    apiKey: connection?.apiKey ?? "",
++    host: endpoint?.host ?? "",
++    apiKey: endpoint?.apiKey ?? "",
+     conversationId: conversation.id,
+     afterTimestamp: socketAnchor,
+-    enabled: Boolean(connection) && historyReady,
++    enabled: Boolean(endpoint) && historyReady,
+     onEvent: (event) => {
+       setEvents((current) => mergeEvents(current, event));
+     },
+@@ -164,18 +164,15 @@ export function ChatScreen({
+ 
+   const refreshEvents = React.useCallback(async () => {
+     if (!connection) return;
+-    const page = await searchEvents(
+-      connection.host,
+-      connection.apiKey,
+-      conversation.id,
+-      { limit: HISTORY_PAGE_SIZE },
+-    );
++    const page = await loadHistory(connection, conversation.id, {
++      limit: HISTORY_PAGE_SIZE,
++    });
+     const chronological = [...page.items].reverse();
+     setEvents((current) => mergeEventPage(current, chronological));
+   }, [connection, conversation.id]);
+ 
+   const onSend = async () => {
+-    if (!connection || !draft.trim() || sending) return;
++    if (!connection || !endpoint || !draft.trim() || sending) return;
+     const text = draft.trim();
+     const optimisticId = `local-${Date.now()}`;
+     setDraft("");
+@@ -192,7 +189,7 @@ export function ChatScreen({
+       },
+     ]);
+     try {
+-      await sendMessage(connection.host, connection.apiKey, conversation.id, text);
++      await sendMessage(endpoint.host, endpoint.apiKey, conversation.id, text);
+       void (async () => {
+         for (let attempt = 0; attempt < 8; attempt += 1) {
+           await new Promise((resolve) => {
+@@ -244,6 +241,12 @@ export function ChatScreen({
+ 
+         <View style={styles.stage}>
+           {error ? <Text style={styles.error}>{error}</Text> : null}
++          {sandbox.status === "failed" ? (
++            <Text style={styles.error}>{sandbox.message}</Text>
++          ) : null}
++          {sandbox.status === "waking" ? (
++            <Text style={styles.notice}>Starting the sandbox…</Text>
++          ) : null}
+ 
+           {loading ? (
+             <View style={styles.centered}>
+@@ -273,7 +276,7 @@ export function ChatScreen({
+             value={draft}
+             onChangeText={setDraft}
+             onSubmit={() => void onSend()}
+-            disabled={sending}
++            disabled={sending || !endpoint}
+           />
+ 
+           {panelOpen ? (
+@@ -319,6 +322,13 @@ const styles = StyleSheet.create({
+     paddingHorizontal: layout.gutter,
+     paddingTop: space.sm,
+     fontSize: typeScale.meta,
++  },
++  notice: {
++    ...textBase,
++    color: colors.muted,
++    paddingHorizontal: layout.gutter,
++    paddingTop: space.sm,
++    fontSize: typeScale.meta,
+   },
+   centered: { flex: 1, alignItems: "center", justifyContent: "center" },
+   transcriptScroll: { flex: 1, minHeight: 0 },

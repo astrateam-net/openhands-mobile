@@ -1,0 +1,121 @@
+Sign in to OpenHands Enterprise from the connect screen
+
+The phone can only connect to one agent-server by typing a host and its session
+key, or by scanning a QR from Agent Canvas. On Enterprise there is no single
+agent-server: conversations are listed by the app server and each runs in its
+own sandbox with its own key. The user's key is minted per device by the OAuth
+device flow, which signs in through the server's SSO.
+
+At 47f815b `StoredConnection` has no notion of what it points at, and
+`ConnectScreen` offers only the QR and the host + key form.
+
+`StoredConnection` and `ConnectionDraft` get an optional `kind`
+("agent-server" | "enterprise"); `saveConnection` writes "agent-server" when the
+caller gives none, and connections saved before this have none, which reads as
+agent-server. `ConnectScreen` renders `EnterpriseSignIn` (overlay,
+src/enterprise/) above the existing options and scrolls, since the screen no
+longer fits a small phone.
+
+To test: Sign in with the default host, approve the code in the browser, land
+on the conversation list. Kill the app and reopen: it opens on the list.
+Index: b/lib/openhands-mobile/src/screens/ConnectScreen.tsx
+===================================================================
+--- a/lib/openhands-mobile/src/screens/ConnectScreen.tsx
++++ b/lib/openhands-mobile/src/screens/ConnectScreen.tsx
+@@ -4,6 +4,7 @@ import {
+   KeyboardAvoidingView,
+   Platform,
+   Pressable,
++  ScrollView,
+   StyleSheet,
+   Text,
+   TextInput,
+@@ -12,6 +13,7 @@ import {
+ import { SafeAreaView } from "react-native-safe-area-context";
+ import { AgentServerError, assertCompatibleServer } from "../api/agent-server";
+ import { useAppState } from "../context/app-state";
++import { EnterpriseSignIn } from "../enterprise/EnterpriseSignIn";
+ import { saveConnection } from "../storage/connection-store";
+ import { colors, radius, space, textBase } from "../theme";
+ import { isPressHot, pressWebProps } from "../ui/press-style";
+@@ -93,12 +95,23 @@ export function ConnectScreen() {
+         style={styles.flex}
+         behavior={Platform.OS === "ios" ? "padding" : undefined}
+       >
+-        <View style={styles.body}>
++        <ScrollView
++          contentContainerStyle={styles.body}
++          keyboardShouldPersistTaps="handled"
++        >
+           <Text style={styles.kicker}>OpenHands Mobile</Text>
+-          <Text style={styles.title}>Connect to a running agent server</Text>
++          <Text style={styles.title}>Sign in to OpenHands</Text>
+           <Text style={styles.copy}>
+-            Photograph the pairing QR from Agent Canvas Settings → Mobile.
+-            You can still type a host and session API key if you prefer.
++            Sign in with your organization's account. The browser opens to
++            approve this device.
++          </Text>
++
++          <EnterpriseSignIn onConnected={setConnection} />
++
++          <Text style={styles.copy}>
++            Or connect to an agent server directly: photograph the pairing QR
++            from Agent Canvas Settings → Mobile, or type a host and session API
++            key.
+           </Text>
+ 
+           {Platform.OS !== "web" ? (
+@@ -201,7 +214,7 @@ export function ConnectScreen() {
+               </Text>
+             )}
+           </Pressable>
+-        </View>
++        </ScrollView>
+       </KeyboardAvoidingView>
+     </SafeAreaView>
+   );
+@@ -210,7 +223,7 @@ export function ConnectScreen() {
+ const styles = StyleSheet.create({
+   safe: { flex: 1, backgroundColor: colors.bg },
+   flex: { flex: 1 },
+-  body: { flex: 1, padding: space.lg, gap: space.sm },
++  body: { flexGrow: 1, padding: space.lg, gap: space.sm },
+   kicker: { ...textBase, color: colors.accent, fontSize: 13, fontWeight: "600" },
+   title: {
+     ...textBase,
+Index: b/lib/openhands-mobile/src/storage/connection-store.ts
+===================================================================
+--- a/lib/openhands-mobile/src/storage/connection-store.ts
++++ b/lib/openhands-mobile/src/storage/connection-store.ts
+@@ -20,17 +20,22 @@ const webStore = {
+ 
+ const store = Platform.OS === "web" ? webStore : SecureStore;
+ 
++/** Absent on connections saved before Enterprise sign-in existed. */
++export type ConnectionKind = "agent-server" | "enterprise";
++
+ export interface StoredConnection {
+   id: string;
+   name: string;
+   host: string;
+   apiKey: string;
++  kind?: ConnectionKind;
+ }
+ 
+ export interface ConnectionDraft {
+   name: string;
+   host: string;
+   apiKey: string;
++  kind?: ConnectionKind;
+ }
+ 
+ async function readJson<T>(key: string, fallback: T): Promise<T> {
+@@ -70,6 +75,7 @@ export async function saveConnection(
+     name: draft.name.trim() || "Agent server",
+     host: normalizeHost(draft.host),
+     apiKey: draft.apiKey.trim(),
++    kind: draft.kind ?? "agent-server",
+   };
+   const next = existingId
+     ? connections.map((item) => (item.id === existingId ? connection : item))
