@@ -15,7 +15,10 @@ for Enterprise. The socket and `sendMessage` use the endpoint from
 agent-server and, for Enterprise, the sandbox host taken from
 `conversation_url`, after `POST /api/v1/sandboxes/{id}/resume` when it is not
 RUNNING. Until the endpoint is ready the composer is disabled and a line says
-the sandbox is starting; a failure shows its message.
+the sandbox is starting; a failure shows its message. The header shows the
+socket state under the title (Starting sandbox… / Connecting… / Live /
+Offline): upstream's `useConversationSocket` returns it, but `ChatScreen`
+dropped it in the Canvas restyle, so a dead socket looked like an idle chat.
 
 To test: open a conversation whose sandbox is paused. History shows at once,
 "Starting the sandbox…" appears, then the status turns Live and a sent message
@@ -64,12 +67,14 @@ Index: b/lib/openhands-mobile/src/screens/ChatScreen.tsx
          if (cancelled) return;
          const chronological = [...page.items].reverse();
          setEvents(chronological);
-@@ -126,11 +126,11 @@ export function ChatScreen({
+@@ -125,12 +125,12 @@ export function ChatScreen({
+     };
    }, [connection, conversation.id]);
  
-   useConversationSocket({
+-  useConversationSocket({
 -    host: connection?.host ?? "",
 -    apiKey: connection?.apiKey ?? "",
++  const socketStatus = useConversationSocket({
 +    host: endpoint?.host ?? "",
 +    apiKey: endpoint?.apiKey ?? "",
      conversationId: conversation.id,
@@ -111,7 +116,38 @@ Index: b/lib/openhands-mobile/src/screens/ChatScreen.tsx
        void (async () => {
          for (let attempt = 0; attempt < 8; attempt += 1) {
            await new Promise((resolve) => {
-@@ -244,6 +241,12 @@ export function ChatScreen({
+@@ -232,9 +229,27 @@ export function ChatScreen({
+           ) : null}
+           <View style={styles.headerCopy}>
+             <StatusDot status={conversation.executionStatus} />
+-            <Text style={styles.title} numberOfLines={1}>
+-              {conversation.title}
+-            </Text>
++            <View style={styles.titleColumn}>
++              <Text style={styles.title} numberOfLines={1}>
++                {conversation.title}
++              </Text>
++              <Text
++                style={[
++                  styles.liveState,
++                  socketStatus === "live" && styles.liveStateOn,
++                ]}
++              >
++                {sandbox.status === "waking"
++                  ? "Starting sandbox…"
++                  : sandbox.status === "failed"
++                    ? "Sandbox unavailable"
++                    : socketStatus === "live"
++                      ? "Live"
++                      : socketStatus === "connecting"
++                        ? "Connecting…"
++                        : "Offline"}
++              </Text>
++            </View>
+           </View>
+           <DrawerButton
+             open={panelOpen}
+@@ -244,6 +259,12 @@ export function ChatScreen({
  
          <View style={styles.stage}>
            {error ? <Text style={styles.error}>{error}</Text> : null}
@@ -124,7 +160,7 @@ Index: b/lib/openhands-mobile/src/screens/ChatScreen.tsx
  
            {loading ? (
              <View style={styles.centered}>
-@@ -273,7 +276,7 @@ export function ChatScreen({
+@@ -273,7 +294,7 @@ export function ChatScreen({
              value={draft}
              onChangeText={setDraft}
              onSubmit={() => void onSend()}
@@ -133,7 +169,25 @@ Index: b/lib/openhands-mobile/src/screens/ChatScreen.tsx
            />
  
            {panelOpen ? (
-@@ -319,6 +322,13 @@ const styles = StyleSheet.create({
+@@ -303,9 +324,16 @@ const styles = StyleSheet.create({
+     alignItems: "center",
+     gap: 6,
+   },
++  titleColumn: { flex: 1, minWidth: 0 },
++  liveState: {
++    ...textBase,
++    color: colors.muted,
++    fontSize: typeScale.meta,
++    lineHeight: 16,
++  },
++  liveStateOn: { color: colors.statusSuccess },
+   title: {
+     ...textBase,
+-    flex: 1,
+     minWidth: 0,
+     color: colors.text,
+     fontSize: typeScale.title,
+@@ -319,6 +347,13 @@ const styles = StyleSheet.create({
      paddingHorizontal: layout.gutter,
      paddingTop: space.sm,
      fontSize: typeScale.meta,

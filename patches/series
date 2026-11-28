@@ -4,6 +4,7 @@
 # it adds, never where it sits. `quilt push -a` applies these top to bottom onto
 # the pinned lib/openhands-mobile submodule; `mise run up` then copies overlay/.
 
+expo-sdk-58.diff
 enterprise-sign-in.diff
 enterprise-conversations.diff
 enterprise-chat.diff

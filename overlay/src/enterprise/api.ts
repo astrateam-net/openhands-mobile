@@ -241,14 +241,21 @@ export async function pollDeviceToken(
   while (!signal.cancelled && Date.now() < deadline) {
     await sleep(interval * 1000);
     if (signal.cancelled) break;
-    const response = await fetch(url, {
-      method: "POST",
-      headers: {
-        Accept: "application/json",
-        "Content-Type": "application/x-www-form-urlencoded",
-      },
-      body: `device_code=${encodeURIComponent(authorization.deviceCode)}`,
-    });
+    let response: Response;
+    try {
+      response = await fetch(url, {
+        method: "POST",
+        headers: {
+          Accept: "application/json",
+          "Content-Type": "application/x-www-form-urlencoded",
+        },
+        body: `device_code=${encodeURIComponent(authorization.deviceCode)}`,
+      });
+    } catch {
+      // iOS suspends the app while the browser has the approval page and drops
+      // its sockets; the poll that was in flight fails. The code is still valid.
+      continue;
+    }
     const data: unknown = await response.json().catch(() => null);
     if (response.ok && isRecord(data) && typeof data.access_token === "string") {
       return data.access_token;

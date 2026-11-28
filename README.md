@@ -25,13 +25,14 @@ fix and how to test it. A file belongs to a patch or to the overlay, never both
 
 | Patch | What it does |
 | --- | --- |
+| `expo-sdk-58` | Expo SDK 58 / React Native 0.88: the scene life cycle iOS 27 requires (SDK 57 builds crash at launch) |
 | `enterprise-sign-in` | The connect screen signs in to Enterprise; a connection records its kind |
 | `enterprise-conversations` | The list and New Chat go through the connection's backend |
-| `enterprise-chat` | History from the app server; socket and messages to the conversation's sandbox |
+| `enterprise-chat` | History from the app server; socket and messages to the conversation's sandbox; live state in the header |
 
 | Overlay | What it does |
 | --- | --- |
-| `app.config.ts` | Our bundle id, Apple team and EAS project on top of upstream's `app.json` |
+| `app.config.ts` | Our bundle id, Apple team, EAS project and the status-bar plugin on top of upstream's `app.json` |
 | `src/enterprise/api.ts` | Enterprise app server client: device flow, conversations, start tasks, sandbox resume, events |
 | `src/enterprise/backend.ts` | One call per screen action, picking agent-server or Enterprise |
 | `src/enterprise/use-sandbox-endpoint.ts` | The live endpoint of a conversation, waiting for its sandbox |
@@ -59,10 +60,17 @@ APPLE_TEAM_ID = "ABCDE12345"      # developer.apple.com → Membership
 ## Run on an iPhone
 
 ```bash
-mise run ios:device       # debug build on the plugged-in iPhone, Metro stays up
+xcrun devicectl list devices         # the phone's UDID
+mise run ios:device <udid>           # debug build on that iPhone, Metro stays up
 mise run ios:simulator    # same in the Simulator
 mise run ios:build        # EAS ad-hoc build for the team's registered devices
 ```
+
+The first device build registers the phone on the Apple team (Xcode does this
+when it may update provisioning; the account must have accepted the current
+Program License Agreement). The phone needs Developer Mode on. A debug build
+loads its JavaScript from Metro on the Mac, so the phone must reach the Mac on
+port 8081; Expo's launcher screen is part of the debug build only.
 
 On first launch, tap **Sign in**. Safari opens the server's device page; sign in
 there and approve the code shown on the phone. The app then lists your

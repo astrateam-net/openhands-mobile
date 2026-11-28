@@ -18,8 +18,17 @@ export default ({ config }: ConfigContext): ExpoConfig => {
     extra.eas = { ...(extra.eas ?? {}), projectId: env.EAS_PROJECT_ID };
   }
 
+  // SDK 58 configures the status bar through its config plugin (`expo install
+  // --check` asks for it); upstream's app.json predates that.
+  const plugins = [...(config.plugins ?? [])];
+  const named = (entry: unknown) => (Array.isArray(entry) ? entry[0] : entry);
+  if (!plugins.some((entry) => named(entry) === "expo-status-bar")) {
+    plugins.push("expo-status-bar");
+  }
+
   return {
     ...config,
+    plugins,
     name: config.name ?? "OpenHands",
     slug: config.slug ?? "openhands-mobile",
     ios: {

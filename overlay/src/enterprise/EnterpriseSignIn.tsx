@@ -63,7 +63,12 @@ export function EnterpriseSignIn({ onConnected }: { onConnected: (connection: St
       onConnected(connection);
     } catch (caught) {
       if (!signal.cancelled) {
-        setError(caught instanceof AgentServerError ? caught.message : "Could not sign in.");
+        console.warn("Enterprise sign-in failed", caught);
+        setError(
+          caught instanceof AgentServerError || caught instanceof Error
+            ? caught.message
+            : "Could not sign in.",
+        );
       }
     } finally {
       if (signalRef.current === signal) signalRef.current = null;
