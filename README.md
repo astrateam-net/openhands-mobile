@@ -27,16 +27,30 @@ fix and how to test it. A file belongs to a patch or to the overlay, never both
 | --- | --- |
 | `expo-sdk-58` | Expo SDK 58 / React Native 0.88: the scene life cycle iOS 27 requires (SDK 57 builds crash at launch) |
 | `enterprise-sign-in` | The connect screen signs in to Enterprise; a connection records its kind |
-| `enterprise-conversations` | The list and New Chat go through the connection's backend |
+| `enterprise-conversations` | List and New Chat through the connection's backend; repository picker; Repos / Recent / Active views with search; the settings gear |
 | `enterprise-chat` | History from the app server; socket and messages to the conversation's sandbox; live state in the header |
+| `action-confirmation` | Approve or reject the agent's pending actions from the chat |
+| `workspace-tabs` | Every side-panel tab filled: Files, Commits, Planner, Terminal, Browser, Usage |
+| `enterprise-automations` | "Create from template" starts its chat through the connection's backend |
+| `enterprise-customize` | Skills, MCP and Plugins screens on Enterprise's settings and skills routes |
+
+Every screen that talks to a server goes through one dispatcher per area
+(`overlay/src/enterprise/backend.ts`, `customize.ts`): a local agent-server
+keeps upstream's calls, Enterprise uses the routes Canvas uses against it.
 
 | Overlay | What it does |
 | --- | --- |
 | `app.config.ts` | Our bundle id, Apple team, EAS project and the status-bar plugin on top of upstream's `app.json` |
-| `src/enterprise/api.ts` | Enterprise app server client: device flow, conversations, start tasks, sandbox resume, events |
-| `src/enterprise/backend.ts` | One call per screen action, picking agent-server or Enterprise |
+| `src/enterprise/api.ts` | Enterprise client: device flow, conversations, start tasks, sandbox resume, events, Git connections, repositories |
+| `src/enterprise/backend.ts` | List, start and history per connection kind |
+| `src/enterprise/customize.ts` | Skills, MCP and plugins per connection kind |
 | `src/enterprise/use-sandbox-endpoint.ts` | The live endpoint of a conversation, waiting for its sandbox |
 | `src/enterprise/EnterpriseSignIn.tsx` | The sign-in block on the connect screen |
+| `src/enterprise/RepositoryPicker.tsx` | New conversation: Git connection, repository search, or none |
+| `src/enterprise/EnterpriseConversationList.tsx`, `conversation-views.ts` | Repos / Recent / Active, search, "+" per repository |
+| `src/enterprise/EnterpriseSettingsSheet.tsx` | Account, Confirmation Mode, link to Canvas settings, sign-out |
+| `src/confirmation/` | Pending-action detection and the Approve / Reject card |
+| `src/workspace/` | Side-panel tabs: files and git (`workspace-api.ts`, `line-diff.ts`), plan, terminal, browser, usage |
 
 ## Setup
 

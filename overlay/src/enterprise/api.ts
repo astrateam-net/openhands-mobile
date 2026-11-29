@@ -17,6 +17,10 @@ export interface AppConversation extends ConversationSummary {
   sandboxStatus: SandboxStatus | null;
   conversationUrl: string | null;
   sessionApiKey: string | null;
+  selectedRepository: string | null;
+  selectedBranch: string | null;
+  gitProvider: string | null;
+  gitProviderId: number | null;
 }
 
 /** The agent-server a running conversation lives on. */
@@ -39,6 +43,10 @@ function toAppConversation(value: unknown): AppConversation | null {
     sandboxStatus: (stringField(value, "sandbox_status") as SandboxStatus) || null,
     conversationUrl: stringField(value, "conversation_url") || null,
     sessionApiKey: stringField(value, "session_api_key") || null,
+    selectedRepository: stringField(value, "selected_repository") || null,
+    selectedBranch: stringField(value, "selected_branch") || null,
+    gitProvider: stringField(value, "git_provider") || null,
+    gitProviderId: typeof value.git_provider_id === "number" ? value.git_provider_id : null,
   };
 }
 
@@ -54,6 +62,7 @@ export function sandboxEndpoint(conversation: AppConversation): SandboxEndpoint 
   return host ? { host, apiKey: conversation.sessionApiKey } : null;
 }
 
+/** One page; the server caps `limit` at 100. */
 export async function searchAppConversations(
   host: string,
   apiKey: string,
@@ -126,16 +135,103 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+// ---------------------------------------------------------------------------
+// Repositories for a new conversation, as Canvas's cloud picker gets them
+// (cloud-new-conversation-menu.tsx, use-git-provider-options.ts).
+// ---------------------------------------------------------------------------
+
+/** A Git connection the user can start from. `id` is null without OAuth v2. */
+export interface GitConnection {
+  id: number | null;
+  provider: string;
+  title: string;
+}
+
+export interface GitRepository {
+  id: string;
+  fullName: string;
+  provider: string;
+  mainBranch: string | null;
+}
+
+/** What `startAppConversation` clones into the sandbox. */
+export interface RepositoryChoice {
+  repository: GitRepository;
+  connectionId: number | null;
+}
+
+/**
+ * With OAuth v2 login each linked connection is its own entry
+ * (`GET /oauth/git-providers`, server/routes/oauth_v2.py). Without it that
+ * route is absent and the connected provider types come from the settings'
+ * `provider_tokens_set`.
+ */
+export async function listGitConnections(host: string, apiKey: string): Promise<GitConnection[]> {
+  try {
+    const rows = await request<unknown[]>(host, apiKey, "/oauth/git-providers");
+    return (Array.isArray(rows) ? rows : []).flatMap((row) => {
+      if (!isRecord(row) || row.connected !== true || row.needs_reconnect === true) return [];
+      const provider = stringField(row, "provider_type");
+      if (!provider || typeof row.id !== "number") return [];
+      return [{ id: row.id, provider, title: stringField(row, "title") || provider }];
+    });
+  } catch (error) {
+    if (!(error instanceof AgentServerError) || error.status !== 404) throw error;
+  }
+  const settings = await request<Record<string, unknown>>(host, apiKey, "/api/v1/settings");
+  const tokens = isRecord(settings.provider_tokens_set) ? settings.provider_tokens_set : {};
+  return Object.keys(tokens).map((provider) => ({ id: null, provider, title: provider }));
+}
+
+export async function searchRepositories(
+  host: string,
+  apiKey: string,
+  connection: GitConnection,
+  query: string,
+): Promise<GitRepository[]> {
+  const params = new URLSearchParams({ provider: connection.provider, limit: "30" });
+  if (connection.id !== null) params.set("git_provider_id", String(connection.id));
+  if (query.trim()) params.set("query", query.trim());
+  const data = await request<Record<string, unknown>>(
+    host,
+    apiKey,
+    `/api/v1/git/repositories/search?${params.toString()}`,
+  );
+  const items = Array.isArray(data.items) ? data.items : [];
+  return items.flatMap((item) => {
+    if (!isRecord(item)) return [];
+    const fullName = stringField(item, "full_name");
+    if (!fullName) return [];
+    return [
+      {
+        id: String(item.id ?? fullName),
+        fullName,
+        provider: stringField(item, "git_provider") || connection.provider,
+        mainBranch: stringField(item, "main_branch") || null,
+      },
+    ];
+  });
+}
+
 /**
  * POST /api/v1/app-conversations answers with a start task, not a conversation;
- * the sandbox comes up behind it. Polls /start-tasks until READY.
+ * the sandbox comes up behind it. Polls /start-tasks until READY. With a
+ * repository the sandbox clones it; an unknown default branch is left to the
+ * server, which clones the remote's default (as Canvas does).
  */
 export async function startAppConversation(
   host: string,
   apiKey: string,
   initialText?: string,
+  choice?: RepositoryChoice,
 ): Promise<AppConversation> {
   const body: Record<string, unknown> = {};
+  if (choice) {
+    body.selected_repository = choice.repository.fullName;
+    body.git_provider = choice.repository.provider;
+    if (choice.repository.mainBranch) body.selected_branch = choice.repository.mainBranch;
+    if (choice.connectionId !== null) body.git_provider_id = choice.connectionId;
+  }
   if (initialText?.trim()) {
     body.initial_message = {
       role: "user",

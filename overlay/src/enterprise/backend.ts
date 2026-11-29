@@ -9,24 +9,43 @@ import {
 } from "../api/agent-server";
 import type { ConversationPage, ConversationSummary, EventPage } from "../api/types";
 import type { StoredConnection } from "../storage/connection-store";
-import { searchAppConversations, searchAppEvents, startAppConversation } from "./api";
+import {
+  searchAppConversations,
+  searchAppEvents,
+  startAppConversation,
+  type RepositoryChoice,
+} from "./api";
 
 export function isEnterprise(connection: StoredConnection | null): boolean {
   return connection?.kind === "enterprise";
 }
 
-export function listConversations(connection: StoredConnection): Promise<ConversationPage> {
-  return isEnterprise(connection)
-    ? searchAppConversations(connection.host, connection.apiKey)
-    : searchConversations(connection.host, connection.apiKey);
+/** Enough history for the repository view to find older groups. */
+const ENTERPRISE_LIST_PAGES = 3;
+
+export async function listConversations(connection: StoredConnection): Promise<ConversationPage> {
+  if (!isEnterprise(connection)) return searchConversations(connection.host, connection.apiKey);
+  const items: ConversationPage["items"] = [];
+  let pageId: string | undefined;
+  for (let page = 0; page < ENTERPRISE_LIST_PAGES; page += 1) {
+    const result = await searchAppConversations(connection.host, connection.apiKey, {
+      limit: 100,
+      pageId,
+    });
+    items.push(...result.items);
+    if (!result.nextPageId) return { items, nextPageId: null };
+    pageId = result.nextPageId;
+  }
+  return { items, nextPageId: pageId ?? null };
 }
 
 export async function startConversation(
   connection: StoredConnection,
   initialText?: string,
+  repository?: RepositoryChoice,
 ): Promise<ConversationSummary> {
   if (isEnterprise(connection)) {
-    return startAppConversation(connection.host, connection.apiKey, initialText);
+    return startAppConversation(connection.host, connection.apiKey, initialText, repository);
   }
   const created = await createConversation(connection.host, connection.apiKey, initialText);
   const now = new Date().toISOString();

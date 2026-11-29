@@ -16,13 +16,40 @@ for an agent-server connection and use `/api/v1/app-conversations/search` and
 `startConversation` returns the summary, so the screen no longer builds one.
 The load error names Enterprise when that is what failed.
 
+On Enterprise, New Chat first opens `RepositoryPicker` (overlay): the user's
+Git connections (`/oauth/git-providers`, or the settings' provider types without
+OAuth v2), a repository search (`/api/v1/git/repositories/search`), and "No
+repository". The choice goes into the start request as `selected_repository`,
+`git_provider`, `git_provider_id` and the default branch, as Canvas's cloud
+picker sends them (cloud-new-conversation-menu.tsx). Without this every
+conversation from the phone started in an empty workspace.
+
+On Enterprise the list itself is `EnterpriseConversationList` (overlay): a
+search over title and repository, and the views Canvas offers
+(conversation-layouts-menu.tsx): by repository (collapsible groups labelled by
+the last path segment, newest group first, "+" for a new chat in that
+repository), recent, and active (sandbox running, as `isExecutionActive`).
+`listConversations` loads up to three pages of 100 so older repositories still
+get their group.
+
+The settings gear, disabled upstream ("coming soon"), opens
+`EnterpriseSettingsSheet` (overlay) on Enterprise: the account, Confirmation
+Mode (`conversation_settings_diff.confirmation_mode` on `POST /api/v1/settings`,
+where Canvas's Verification page keeps it), a link to Canvas's full settings,
+and sign-out.
+
 To test: the list shows the same conversations as Canvas on the web, newest
-first. New Chat shows "Creating…" until the sandbox is up, then opens the chat.
+first. New Chat opens the repository picker; choosing a repository shows
+"Creating…" until the sandbox has cloned it, then opens the chat, and Canvas
+lists the conversation under that repository. Repos / Recent / Active switch
+the list; search narrows it; "+" on a group starts a chat in that repository.
+The gear opens Settings; Confirmation Mode set there shows in Canvas's
+Verification page and the reverse.
 Index: b/lib/openhands-mobile/src/screens/ConversationListScreen.tsx
 ===================================================================
 --- a/lib/openhands-mobile/src/screens/ConversationListScreen.tsx
 +++ b/lib/openhands-mobile/src/screens/ConversationListScreen.tsx
-@@ -9,13 +9,14 @@ import {
+@@ -9,13 +9,18 @@ import {
    View,
  } from "react-native";
  import { SafeAreaView } from "react-native-safe-area-context";
@@ -34,15 +61,29 @@ Index: b/lib/openhands-mobile/src/screens/ConversationListScreen.tsx
 +import { AgentServerError } from "../api/agent-server";
  import type { ConversationSummary } from "../api/types";
  import { useAppState } from "../context/app-state";
++import type { RepositoryChoice } from "../enterprise/api";
 +import {
 +  isEnterprise,
 +  listConversations,
 +  startConversation,
 +} from "../enterprise/backend";
++import { EnterpriseConversationList } from "../enterprise/EnterpriseConversationList";
++import { EnterpriseSettingsSheet } from "../enterprise/EnterpriseSettingsSheet";
++import { RepositoryPicker } from "../enterprise/RepositoryPicker";
  import { colors, layout, radius, space, textBase, typeScale } from "../theme";
  import { ConversationRow } from "../ui/conversation-row";
  import {
-@@ -56,13 +57,15 @@ export function ConversationListScreen({
+@@ -49,6 +54,9 @@ export function ConversationListScreen({
+   const [loading, setLoading] = React.useState(true);
+   const [refreshing, setRefreshing] = React.useState(false);
+   const [creating, setCreating] = React.useState(false);
++  const [picking, setPicking] = React.useState(false);
++  const [settingsOpen, setSettingsOpen] = React.useState(false);
++  const enterprise = Boolean(connection && isEnterprise(connection));
+   const [error, setError] = React.useState<string | null>(null);
+   const activeId = route.name === "chat" ? route.conversation.id : null;
+ 
+@@ -56,13 +64,15 @@ export function ConversationListScreen({
      if (!connection) return;
      setError(null);
      try {
@@ -60,7 +101,13 @@ Index: b/lib/openhands-mobile/src/screens/ConversationListScreen.tsx
        );
      } finally {
        setLoading(false);
-@@ -79,14 +82,7 @@ export function ConversationListScreen({
+@@ -74,19 +84,12 @@ export function ConversationListScreen({
+     void load();
+   }, [load]);
+ 
+-  const onCreate = async () => {
++  const onCreate = async (repository?: RepositoryChoice) => {
+     if (!connection) return;
      setCreating(true);
      setError(null);
      try {
@@ -72,7 +119,83 @@ Index: b/lib/openhands-mobile/src/screens/ConversationListScreen.tsx
 -        updatedAt: new Date().toISOString(),
 -        executionStatus: null,
 -      });
-+      openChat(await startConversation(connection));
++      openChat(await startConversation(connection, undefined, repository));
        onOpenConversation?.();
      } catch (caught) {
        setError(
+@@ -110,7 +113,9 @@ export function ConversationListScreen({
+         <NavRow
+           label={creating ? "Creating…" : "New Chat"}
+           icon={<PlusIcon />}
+-          onPress={() => void onCreate()}
++          onPress={() =>
++            isEnterprise(connection) ? setPicking(true) : void onCreate()
++          }
+           disabled={creating}
+         />
+         <NavRow
+@@ -143,6 +148,21 @@ export function ConversationListScreen({
+         <View style={styles.centered}>
+           <ActivityIndicator color={colors.accent} />
+         </View>
++      ) : connection && isEnterprise(connection) ? (
++        <EnterpriseConversationList
++          items={items}
++          activeId={activeId}
++          refreshing={refreshing}
++          onRefresh={() => {
++            setRefreshing(true);
++            void load();
++          }}
++          onOpen={(item) => {
++            openChat(item);
++            onOpenConversation?.();
++          }}
++          onNewInRepository={(choice) => void onCreate(choice)}
++        />
+       ) : (
+         <FlatList
+           data={items}
+@@ -190,16 +210,39 @@ export function ConversationListScreen({
+             />
+           </View>
+           <Pressable
+-            disabled
++            disabled={!enterprise}
++            onPress={() => setSettingsOpen(true)}
+             accessibilityRole="button"
+-            accessibilityState={{ disabled: true }}
+-            accessibilityLabel="Settings (coming soon)"
++            accessibilityState={{ disabled: !enterprise }}
++            accessibilityLabel={enterprise ? "Settings" : "Settings (coming soon)"}
+             style={styles.settingsGear}
+           >
+             <SettingsIcon />
+           </Pressable>
+         </View>
+       </View>
++      {connection && enterprise ? (
++        <EnterpriseSettingsSheet
++          visible={settingsOpen}
++          connection={connection}
++          onClose={() => setSettingsOpen(false)}
++          onSignOut={() => {
++            setSettingsOpen(false);
++            void disconnect();
++          }}
++        />
++      ) : null}
++      {connection && isEnterprise(connection) ? (
++        <RepositoryPicker
++          visible={picking}
++          connection={connection}
++          onClose={() => setPicking(false)}
++          onPick={(choice) => {
++            setPicking(false);
++            void onCreate(choice);
++          }}
++        />
++      ) : null}
+     </SafeAreaView>
+   );
+ }

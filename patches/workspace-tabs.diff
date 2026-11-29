@@ -1,0 +1,121 @@
+Fill every side-panel tab: files, commits, plan, terminal, browser, usage
+
+Canvas's side panel shows the conversation's files, git changes and commits,
+the agent's plan, the commands it ran, its browser and the cost so far. The
+phone's panel has the same six tabs with nothing behind them, so none of the
+agent's work can be looked at from the phone.
+
+At 47f815b `CanvasPanel` (src/ui/canvas-panel.tsx) renders only each tab's
+placeholder text (`TAB_META[tab].empty`) and makes no request; `ChatScreen`
+passes it no conversation.
+
+`CanvasPanel` takes an optional `renderBody(tab)`; when it returns content that
+replaces the placeholder. `ChatScreen` passes `workspaceTabBody` (overlay,
+src/workspace/) with the connection, conversation, sandbox endpoint and the
+chat's events:
+
+- Files: the repository's file tree from `/api/v1/app-conversations/{id}/files`,
+  a filter, and a file's text from `/file` (Enterprise only, as those routes are
+  the app server's).
+- Commits: uncommitted changes (`/api/git/changes`) and the commit list
+  (`/api/git/commits`) from the sandbox, a commit's files
+  (`/api/git/commits/{sha}/changes`), and a unified diff of any file built from
+  `/api/git/diff` (original and modified, compared on the phone).
+
+- Planner: /workspace/project/.agents_tmp/PLAN.md through `/file`, rendered as
+  Markdown (Canvas readConversationFile).
+- Terminal: the `ExecuteBashAction`/`TerminalAction` commands in the events and
+  their observations' output (Canvas getTerminalCommands). A transcript of what
+  the agent ran, not a shell.
+- Browser: the newest `BrowserObservation.screenshot_data` and the last
+  `BrowserNavigateAction` URL.
+- Usage: `stats.usage_to_metrics` summed over every LLM (Canvas
+  updateMetricsFromStats) from the newest `stats` or `full_state` update, else
+  from the sandbox's `GET /api/conversations/{id}`: cost, budget, context-window
+  fill, token counts.
+
+The repository is at /workspace/project/<repo name> in the sandbox, as Canvas's
+`getGitPath` assumes. Tabs that read the sandbox wait for it to run.
+
+To test: open a conversation started in a repository, open the panel. Files
+lists the repository and opens a file; Commits shows what the agent changed and
+its commits, and a file's diff; Planner shows the plan once the agent wrote
+one; Terminal lists the commands it ran with output; Browser shows the page it
+opened; Usage shows the cost and tokens.
+Index: b/lib/openhands-mobile/src/screens/ChatScreen.tsx
+===================================================================
+--- a/lib/openhands-mobile/src/screens/ChatScreen.tsx
++++ b/lib/openhands-mobile/src/screens/ChatScreen.tsx
+@@ -22,6 +22,7 @@ import { ConfirmationBar } from "../conf
+ import { useAppState } from "../context/app-state";
+ import { loadHistory } from "../enterprise/backend";
+ import { useSandboxEndpoint } from "../enterprise/use-sandbox-endpoint";
++import { workspaceTabBody } from "../workspace/WorkspaceTabs";
+ import { useConversationSocket } from "../hooks/useConversationSocket";
+ import { colors, layout, space, textBase, typeScale } from "../theme";
+ import { CanvasPanel } from "../ui/canvas-panel";
+@@ -313,7 +314,18 @@ export function ChatScreen({
+           />
+ 
+           {panelOpen ? (
+-            <CanvasPanel tab={canvasTab} onChangeTab={setCanvasTab} />
++            <CanvasPanel
++              tab={canvasTab}
++              onChangeTab={setCanvasTab}
++              renderBody={(tab) =>
++                workspaceTabBody(tab, {
++                  connection,
++                  conversation,
++                  endpoint,
++                  events,
++                })
++              }
++            />
+           ) : null}
+         </View>
+       </KeyboardAvoidingView>
+Index: b/lib/openhands-mobile/src/ui/canvas-panel.tsx
+===================================================================
+--- a/lib/openhands-mobile/src/ui/canvas-panel.tsx
++++ b/lib/openhands-mobile/src/ui/canvas-panel.tsx
+@@ -61,11 +61,15 @@ const TAB_META: Record<
+ export function CanvasPanel({
+   tab,
+   onChangeTab,
++  renderBody,
+ }: {
+   tab: CanvasTab;
+   onChangeTab: (tab: CanvasTab) => void;
++  /** A tab's real content; null keeps the placeholder text. */
++  renderBody?: (tab: CanvasTab) => React.ReactNode | null;
+ }) {
+   const active = TAB_META[tab];
++  const body = renderBody?.(tab) ?? null;
+ 
+   return (
+     <View style={styles.root} accessibilityViewIsModal>
+@@ -102,9 +106,13 @@ export function CanvasPanel({
+           );
+         })}
+       </ScrollView>
+-      <View style={styles.body}>
+-        <Text style={styles.empty}>{active.empty}</Text>
+-      </View>
++      {body ? (
++        <View style={styles.content}>{body}</View>
++      ) : (
++        <View style={styles.body}>
++          <Text style={styles.empty}>{active.empty}</Text>
++        </View>
++      )}
+     </View>
+   );
+ }
+@@ -151,6 +159,7 @@ const styles = StyleSheet.create({
+     fontSize: typeScale.meta,
+     lineHeight: 20,
+   },
++  content: { flex: 1, minHeight: 0 },
+   body: {
+     flex: 1,
+     alignItems: "center",
