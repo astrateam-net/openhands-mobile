@@ -76,6 +76,7 @@ APPLE_TEAM_ID = "ABCDE12345"      # developer.apple.com → Membership
 ```bash
 xcrun devicectl list devices         # the phone's UDID
 mise run ios:device <udid>           # debug build on that iPhone, Metro stays up
+mise run ios:release <udid>          # Release build, JS bundled in: runs without the Mac
 mise run ios:simulator    # same in the Simulator
 mise run ios:build        # EAS ad-hoc build for the team's registered devices
 ```
