@@ -66,7 +66,7 @@ Xcode comes from the App Store. Put your Apple team in `mise.local.toml` (gitign
 ```toml
 [env]
 APPLE_TEAM_ID = "ABCDE12345"      # developer.apple.com → Membership
-# EAS_PROJECT_ID = "…"            # after `npx eas init` in lib/openhands-mobile
+# EAS_PROJECT_ID = "…"            # after `eas init` in lib/openhands-mobile
 # OHM_IOS_BUNDLE_ID = "…"         # default net.astrateam.openhands
 # EXPO_PUBLIC_ENTERPRISE_HOST = "https://…"
 ```

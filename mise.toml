@@ -18,9 +18,13 @@ shfmt = "3.14.1"
 # Pins quilt's diff prefix to a/ b/, so the bytes it writes do not depend on
 # the directory name of the checkout.
 QUILTRC = "{{config_root}}/.quiltrc"
-# Read by overlay/app.config.ts. Override in mise.local.toml, together with
-# APPLE_TEAM_ID and EAS_PROJECT_ID.
+# Read by overlay/app.config.ts. Override in mise.local.toml; APPLE_TEAM_ID
+# lives only there.
 OHM_IOS_BUNDLE_ID = "net.astrateam.openhands"
+# The EAS project (expo.dev/accounts/mrkhachaturov/projects/openhands-mobile).
+# Not a secret: builds still need an `eas login` that can reach it.
+EAS_PROJECT_ID = "61a8c99b-aba6-4518-b9f5-d375965e2d5f"
+OHM_EAS_OWNER = "mrkhachaturov"
 # Metro inlines EXPO_PUBLIC_* into the bundle: the sign-in screen's default host.
 EXPO_PUBLIC_ENTERPRISE_HOST = "https://oh.astrateam.net"
 

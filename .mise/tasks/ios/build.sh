@@ -5,6 +5,14 @@
 #USAGE arg "[profile]" default="preview" help="eas.json profile: preview (ad-hoc, internal) or development (dev client)"
 set -Eeuo pipefail
 
-: "${EAS_PROJECT_ID:?run once: npx eas init (in lib/openhands-mobile), then put the id in mise.local.toml}"
+# The cloud builder evaluates overlay/app.config.ts with the project's EAS
+# environment variables (eas env:list), not with this machine's mise env; they
+# hold the same OHM_*/EAS_*/APPLE_TEAM_ID/EXPO_PUBLIC_* values.
+#
+# The first build for a profile must run interactively: EAS signs in to the
+# Apple account to create the distribution certificate and the ad-hoc profile
+# (with the team's registered devices) and keeps them on Expo's servers. Later
+# builds reuse them and can run with --non-interactive.
+: "${EAS_PROJECT_ID:?EAS_PROJECT_ID is set in mise.toml; run from this repository}"
 # shellcheck disable=SC2154  # usage_profile is set by mise from the #USAGE spec.
-npx eas build --platform ios --profile "${usage_profile}"
+eas build --platform ios --profile "${usage_profile}"

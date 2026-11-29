@@ -6,7 +6,11 @@ import type { ConfigContext, ExpoConfig } from "expo/config";
 //
 //   OHM_IOS_BUNDLE_ID    bundle id under our Apple team (upstream's is OpenHands')
 //   APPLE_TEAM_ID        signing team for `expo run:ios --device` and prebuild
-//   EAS_PROJECT_ID       from `npx eas init`; only EAS builds need it
+//   EAS_PROJECT_ID       from `eas init`; only EAS builds need it
+//   OHM_EAS_OWNER        the Expo account that owns that project
+//
+// `eas init` writes both into app.json; that edit is reverted, since app.json is
+// upstream's and these come from here.
 //
 // The Enterprise host prefilled on the sign-in screen is EXPO_PUBLIC_ENTERPRISE_HOST,
 // which Metro inlines into the bundle; it is not part of this config.
@@ -29,11 +33,15 @@ export default ({ config }: ConfigContext): ExpoConfig => {
   return {
     ...config,
     plugins,
+    ...(env.OHM_EAS_OWNER ? { owner: env.OHM_EAS_OWNER } : {}),
     name: config.name ?? "OpenHands",
     slug: config.slug ?? "openhands-mobile",
     ios: {
       ...config.ios,
       bundleIdentifier: env.OHM_IOS_BUNDLE_ID ?? config.ios?.bundleIdentifier,
+      // Only standard HTTPS/TLS: exempt from export documentation, so TestFlight
+      // and the App Store skip the encryption question.
+      infoPlist: { ...(config.ios?.infoPlist ?? {}), ITSAppUsesNonExemptEncryption: false },
       ...(env.APPLE_TEAM_ID ? { appleTeamId: env.APPLE_TEAM_ID } : {}),
     },
     extra,
