@@ -1,0 +1,222 @@
+Show the agent working, stop it, and copy messages
+
+While the agent works the chat shows nothing until its reply lands, so a busy
+agent and a stuck one look the same and there is no way to stop it. A reply
+cannot be copied either: the Markdown text is not selectable and there is no
+copy control, which Canvas has on every agent message, with its time below.
+
+At 47f815b `ChatScreen` renders the rows and the composer only; `ChatBubble`
+(src/ui/chat-message.tsx) draws user and agent messages as plain views; the
+rows from `mapEventToRows` (src/chat/map-event.ts) carry no time; and the app
+has no clipboard module.
+
+- The transcript ends with `WorkingIndicator` (overlay, src/chat-extras/)
+  while the agent is running or a sent message has no answer yet, as Canvas's
+  ChatProgressContext decides: animated dots and "Thinking…", "Writing…" or
+  "Running <tool>…", with Stop calling the sandbox's
+  `POST /api/conversations/{id}/interrupt` as Canvas does.
+- User and agent rows carry their event's timestamp. An agent message shows
+  its time and a copy button below it; a long press on any message copies it
+  (expo-clipboard, added to package.json and package-lock.json at the SDK 58
+  version).
+
+To test: send a message; the dots and "Thinking…" show until the reply, with
+"Running <tool>…" while a command runs, and Stop ends the run. Tap the copy
+button under a reply or long-press any message, then paste elsewhere. Needs a
+new native build (the clipboard module).
+Index: b/lib/openhands-mobile/package-lock.json
+===================================================================
+--- a/lib/openhands-mobile/package-lock.json
++++ b/lib/openhands-mobile/package-lock.json
+@@ -12,6 +12,7 @@
+         "expo": "~58.1.0",
+         "expo-build-properties": "~58.0.12",
+         "expo-camera": "~58.0.14",
++        "expo-clipboard": "~58.0.4",
+         "expo-dev-client": "~58.0.22",
+         "expo-image-picker": "~58.0.10",
+         "expo-secure-store": "~58.0.3",
+@@ -3739,6 +3740,17 @@
+         }
+       }
+     },
++    "node_modules/expo-clipboard": {
++      "version": "58.0.4",
++      "resolved": "https://registry.npmjs.org/expo-clipboard/-/expo-clipboard-58.0.4.tgz",
++      "integrity": "sha512-b2eEJMwdWXLTrmrkg/otsmL2OV6s9D90tytSNBsY87UswrWf6JwxcB2OaWegyUWD9XnvtBVNeVK7lej0zZh+5A==",
++      "license": "MIT",
++      "peerDependencies": {
++        "expo": "*",
++        "react": "*",
++        "react-native": "*"
++      }
++    },
+     "node_modules/expo-constants": {
+       "version": "58.0.16",
+       "resolved": "https://registry.npmjs.org/expo-constants/-/expo-constants-58.0.16.tgz",
+Index: b/lib/openhands-mobile/package.json
+===================================================================
+--- a/lib/openhands-mobile/package.json
++++ b/lib/openhands-mobile/package.json
+@@ -26,6 +26,7 @@
+     "expo": "~58.1.0",
+     "expo-build-properties": "~58.0.12",
+     "expo-camera": "~58.0.14",
++    "expo-clipboard": "~58.0.4",
+     "expo-dev-client": "~58.0.22",
+     "expo-image-picker": "~58.0.10",
+     "expo-secure-store": "~58.0.3",
+Index: b/lib/openhands-mobile/src/chat/map-event.ts
+===================================================================
+--- a/lib/openhands-mobile/src/chat/map-event.ts
++++ b/lib/openhands-mobile/src/chat/map-event.ts
+@@ -24,8 +24,8 @@ export type ChatRowKind =
+   | "critic";
+ 
+ export type ChatRow =
+-  | { id: string; kind: "user"; text: string }
+-  | { id: string; kind: "assistant"; text: string }
++  | { id: string; kind: "user"; text: string; at?: string }
++  | { id: string; kind: "assistant"; text: string; at?: string }
+   | { id: string; kind: "thinking"; text: string }
+   | {
+       id: string;
+@@ -70,7 +70,7 @@ export function mapEventToRows(
+ 
+   if (isUserMessage(event)) {
+     const text = eventText(event);
+-    return text ? [{ id: event.id, kind: "user", text }] : [];
++    return text ? [{ id: event.id, kind: "user", text, at: event.timestamp }] : [];
+   }
+ 
+   if (isAssistantMessage(event) && event.kind === "MessageEvent") {
+@@ -78,7 +78,7 @@ export function mapEventToRows(
+     const { reasoning, message } = splitInlineThink(parsed, options);
+     const rows: ChatRow[] = [];
+     if (reasoning) rows.push({ id: `${event.id}-think`, kind: "thinking", text: reasoning });
+-    if (message) rows.push({ id: event.id, kind: "assistant", text: message });
++    if (message) rows.push({ id: event.id, kind: "assistant", text: message, at: event.timestamp });
+     pushCritic(rows, event);
+     return rows;
+   }
+@@ -94,7 +94,7 @@ export function mapEventToRows(
+   if (event.action?.kind === "FinishAction") {
+     const text = getActionDetails(event);
+     const rows: ChatRow[] = text
+-      ? [{ id: event.id, kind: "assistant", text }]
++      ? [{ id: event.id, kind: "assistant", text, at: event.timestamp }]
+       : [];
+     pushCritic(rows, event);
+     return rows;
+Index: b/lib/openhands-mobile/src/screens/ChatScreen.tsx
+===================================================================
+--- a/lib/openhands-mobile/src/screens/ChatScreen.tsx
++++ b/lib/openhands-mobile/src/screens/ChatScreen.tsx
+@@ -23,6 +23,7 @@ import { useAppState } from "../context/
+ import { loadHistory } from "../enterprise/backend";
+ import { useSandboxEndpoint } from "../enterprise/use-sandbox-endpoint";
+ import { workspaceTabBody } from "../workspace/WorkspaceTabs";
++import { WorkingIndicator } from "../chat-extras/WorkingIndicator";
+ import { useConversationSocket } from "../hooks/useConversationSocket";
+ import { colors, layout, space, textBase, typeScale } from "../theme";
+ import { CanvasPanel } from "../ui/canvas-panel";
+@@ -296,6 +297,14 @@ export function ChatScreen({
+                 </Text>
+               }
+               renderItem={({ item }) => <ChatBubble row={item} />}
++              ListFooterComponent={
++                <WorkingIndicator
++                  events={events}
++                  executionStatus={executionStatus}
++                  endpoint={endpoint}
++                  conversationId={conversation.id}
++                />
++              }
+             />
+           )}
+ 
+Index: b/lib/openhands-mobile/src/ui/chat-message.tsx
+===================================================================
+--- a/lib/openhands-mobile/src/ui/chat-message.tsx
++++ b/lib/openhands-mobile/src/ui/chat-message.tsx
+@@ -1,5 +1,5 @@
+ import React from "react";
+-import { StyleSheet, View } from "react-native";
++import { Pressable, StyleSheet, View } from "react-native";
+ import type { ChatRow } from "../chat/map-event";
+ import { colors, radius, space } from "../theme";
+ import { CriticCard } from "./chat/critic-card";
+@@ -7,26 +7,45 @@ import { ErrorCard } from "./chat/error-
+ import { EventCard } from "./chat/event-card";
+ import { TaskListCard } from "./chat/task-list";
+ import { ThinkingCard } from "./chat/thinking";
++import { CopyButton, MessageTime, useCopy } from "../chat-extras/MessageActions";
+ import { MarkdownRenderer } from "./markdown/markdown-renderer";
+ 
+ export type { ChatRow, ChatRowKind } from "../chat/map-event";
+ 
++/** Long-press copies; an agent reply also gets a copy button and its time. */
++function UserMessage({ text, at }: { text: string; at?: string }) {
++  const { copy } = useCopy(text);
++  return (
++    <Pressable style={styles.userWrap} onLongPress={copy} delayLongPress={350}>
++      <View style={styles.userBubble}>
++        <MarkdownRenderer>{text}</MarkdownRenderer>
++      </View>
++      <View style={styles.userMeta}>
++        <MessageTime at={at} />
++      </View>
++    </Pressable>
++  );
++}
++
++function AgentMessage({ text, at }: { text: string; at?: string }) {
++  const { copied, copy } = useCopy(text);
++  return (
++    <Pressable style={styles.agent} onLongPress={copy} delayLongPress={350}>
++      <MarkdownRenderer>{text}</MarkdownRenderer>
++      <View style={styles.agentMeta}>
++        <MessageTime at={at} />
++        <CopyButton copied={copied} onPress={copy} />
++      </View>
++    </Pressable>
++  );
++}
++
+ export function ChatBubble({ row }: { row: ChatRow }) {
+   switch (row.kind) {
+     case "user":
+-      return (
+-        <View style={styles.userWrap}>
+-          <View style={styles.userBubble}>
+-            <MarkdownRenderer>{row.text}</MarkdownRenderer>
+-          </View>
+-        </View>
+-      );
++      return <UserMessage text={row.text} at={row.at} />;
+     case "assistant":
+-      return (
+-        <View style={styles.agent}>
+-          <MarkdownRenderer>{row.text}</MarkdownRenderer>
+-        </View>
+-      );
++      return <AgentMessage text={row.text} at={row.at} />;
+     case "thinking":
+       return <ThinkingCard content={row.text} />;
+     case "event":
+@@ -56,8 +75,15 @@ const styles = StyleSheet.create({
+     paddingHorizontal: space.lg,
+     paddingVertical: 10,
+   },
++  userMeta: { alignItems: "flex-end" },
+   agent: {
+     alignSelf: "stretch",
+     marginTop: space.xxl,
+   },
++  agentMeta: {
++    flexDirection: "row",
++    alignItems: "center",
++    justifyContent: "space-between",
++    marginTop: space.xs,
++  },
+ });

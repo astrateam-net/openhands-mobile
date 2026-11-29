@@ -33,6 +33,7 @@ fix and how to test it. A file belongs to a patch or to the overlay, never both
 | `workspace-tabs` | Every side-panel tab filled: Files, Commits, Planner, Terminal, Browser, Usage |
 | `enterprise-automations` | "Create from template" starts its chat through the connection's backend |
 | `enterprise-customize` | Skills, MCP and Plugins screens on Enterprise's settings and skills routes |
+| `chat-message-actions` | Working indicator with Stop, copy button and long-press copy, message times |
 
 Every screen that talks to a server goes through one dispatcher per area
 (`overlay/src/enterprise/backend.ts`, `customize.ts`): a local agent-server
@@ -50,6 +51,7 @@ keeps upstream's calls, Enterprise uses the routes Canvas uses against it.
 | `src/enterprise/EnterpriseConversationList.tsx`, `conversation-views.ts` | Repos / Recent / Active, search, "+" per repository |
 | `src/enterprise/EnterpriseSettingsSheet.tsx` | Account, Confirmation Mode, link to Canvas settings, sign-out |
 | `src/confirmation/` | Pending-action detection and the Approve / Reject card |
+| `src/chat-extras/` | Working indicator and Stop, copy and message time |
 | `src/workspace/` | Side-panel tabs: files and git (`workspace-api.ts`, `line-diff.ts`), plan, terminal, browser, usage |
 
 ## Setup
