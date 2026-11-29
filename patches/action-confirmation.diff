@@ -1,0 +1,73 @@
+Approve or reject the agent's actions from the chat
+
+In confirmation mode the agent stops with execution status
+`waiting_for_confirmation` until someone accepts or rejects what it proposed.
+The phone shows the chat but offers no way to answer, so such a conversation is
+stuck until someone opens Canvas.
+
+At 47f815b nothing in the app calls the agent-server's
+`POST /api/conversations/{id}/events/respond_to_confirmation`. `ChatScreen`
+also takes the status for its dot from the list's summary, which is stale once
+the chat is open.
+
+`ChatScreen` renders `ConfirmationBar` (overlay, src/confirmation/) above the
+composer. It shows the pending actions, meaning agent ActionEvents that no
+observation answers through `action_id`, with their risk, and Reject / Approve,
+posting to the conversation's endpoint (the sandbox on Enterprise). The status
+comes from `executionStatusFrom`: the newest `ConversationStateUpdateEvent`,
+including the `full_state` snapshot the socket sends on connect. The summary's
+status is used only until one arrives; the header dot uses the same value.
+
+To test: turn on confirmation mode in Canvas settings, ask for a shell command
+in a conversation, open it on the phone. A card shows the command; Approve runs
+it, Reject makes the agent report the rejection. The card disappears after
+either.
+Index: b/lib/openhands-mobile/src/screens/ChatScreen.tsx
+===================================================================
+--- a/lib/openhands-mobile/src/screens/ChatScreen.tsx
++++ b/lib/openhands-mobile/src/screens/ChatScreen.tsx
+@@ -17,6 +17,8 @@ import {
+ } from "../api/agent-server";
+ import type { AgentEvent, ConversationSummary } from "../api/types";
+ import { mapEventToRows, type ChatRow } from "../chat/map-event";
++import { executionStatusFrom } from "../confirmation/confirmation";
++import { ConfirmationBar } from "../confirmation/ConfirmationBar";
+ import { useAppState } from "../context/app-state";
+ import { loadHistory } from "../enterprise/backend";
+ import { useSandboxEndpoint } from "../enterprise/use-sandbox-endpoint";
+@@ -136,6 +138,12 @@ export function ChatScreen({
+     },
+   });
+ 
++  // The summary's status is from when the list loaded; the socket's state
++  // updates are current.
++  const executionStatus =
++    React.useMemo(() => executionStatusFrom(events), [events]) ??
++    conversation.executionStatus;
++
+   const rows = React.useMemo(() => {
+     const next: ChatRow[] = [];
+     let streamBuffer = "";
+@@ -228,7 +236,7 @@ export function ChatScreen({
+             <MenuButton open={navOpen} onPress={onToggleNav} />
+           ) : null}
+           <View style={styles.headerCopy}>
+-            <StatusDot status={conversation.executionStatus} />
++            <StatusDot status={executionStatus} />
+             <View style={styles.titleColumn}>
+               <Text style={styles.title} numberOfLines={1}>
+                 {conversation.title}
+@@ -290,6 +298,13 @@ export function ChatScreen({
+             />
+           )}
+ 
++          <ConfirmationBar
++            events={events}
++            executionStatus={executionStatus}
++            endpoint={endpoint}
++            conversationId={conversation.id}
++          />
++
+           <Composer
+             value={draft}
+             onChangeText={setDraft}

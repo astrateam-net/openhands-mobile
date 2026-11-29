@@ -1,0 +1,90 @@
+name: Update upstream
+
+# Upstream cuts no tags, so this follows its main branch: one draft PR per new
+# upstream commit range, with the series restacked onto it.
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Upstream commit to move to (default: tip of main)"
+        type: string
+        required: false
+  schedule:
+    - cron: "0 6 * * *"
+
+permissions: {}
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    env:
+      REF: ${{ inputs.ref }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: true
+          persist-credentials: false
+
+      - name: Compare the pin with upstream
+        id: check
+        run: |
+          git -C lib/openhands-mobile fetch --quiet origin main
+          target=$(git -C lib/openhands-mobile rev-parse --short "${REF:-origin/main}")
+          current=$(git -C lib/openhands-mobile rev-parse --short HEAD)
+          echo "target=$target" >> "$GITHUB_OUTPUT"
+          if [[ $target == "$current" ]]; then
+            echo "already pinned to $target"
+            echo done=true >> "$GITHUB_OUTPUT"
+          elif git ls-remote --exit-code --heads "https://github.com/$GITHUB_REPOSITORY" "update/$target"; then
+            echo "a PR for $target exists"
+            echo done=true >> "$GITHUB_OUTPUT"
+          else
+            echo done=false >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: awalsh128/cache-apt-pkgs-action@553a35bb8ebd9fcabcb1c9451aa4c98e1b4ca8a9 # v1.6.3
+        if: steps.check.outputs.done == 'false'
+        with:
+          packages: quilt
+          version: 1.0
+
+      - uses: jdx/mise-action@9e7f7633ff6f6d6048a9418a68d48f288f50eb14 # v4.2.3
+        if: steps.check.outputs.done == 'false'
+
+      # A conflict fails this step; the PR then is not opened and the run says
+      # which patch stopped. Restack it locally: mise run bump.
+      - name: Restack the series
+        if: steps.check.outputs.done == 'false'
+        run: REF="${REF:-origin/main}" mise run bump
+
+      - name: Return the submodule to pristine
+        if: steps.check.outputs.done == 'false'
+        run: mise run down
+
+      # A PR opened with GITHUB_TOKEN starts no workflow: run Check on it by hand
+      # (or close and reopen it) before merging.
+      - name: Open PR
+        if: steps.check.outputs.done == 'false'
+        uses: peter-evans/create-pull-request@5f6978faf089d4d20b00c7766989d076bb2fc7f1 # v8.1.1
+        with:
+          branch: update/${{ steps.check.outputs.target }}
+          title: "chore(upstream): move to openhands-mobile@${{ steps.check.outputs.target }}"
+          commit-message: "chore(upstream): move to openhands-mobile@${{ steps.check.outputs.target }}"
+          delete-branch: true
+          draft: true
+          add-paths: |
+            lib/openhands-mobile
+            patches
+          body: |
+            Moves `lib/openhands-mobile` to `${{ steps.check.outputs.target }}` and restacks the patch series.
+
+            - [ ] Re-justify every patch (keep / shrink / merge / drop)
+            - [ ] `mise run check`
+            - [ ] Read what upstream changed: `git log` over the old..new range in `lib/openhands-mobile`
+
+            A patch that still applies is not a reason to keep it. Check whether
+            upstream has since shipped what a patch carries.

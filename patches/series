@@ -1,0 +1,15 @@
+# Apply order for the openhands-mobile patch series (quilt `series` format).
+#
+# Order is data, not a filename convention: a patch's name says what capability
+# it adds, never where it sits. `quilt push -a` applies these top to bottom onto
+# the pinned lib/openhands-mobile submodule; `mise run up` then copies overlay/.
+
+expo-sdk-58.diff
+enterprise-sign-in.diff
+enterprise-conversations.diff
+enterprise-chat.diff
+action-confirmation.diff
+workspace-tabs.diff
+enterprise-automations.diff
+enterprise-customize.diff
+chat-message-actions.diff

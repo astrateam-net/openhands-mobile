@@ -1,0 +1,64 @@
+Start "create an automation" chats through the connection's backend
+
+Choosing a template on the Automations screen fails on Enterprise with "Method
+Not Allowed": the chat that builds the automation is never started.
+
+At 47f815b `launchAutomationChat` (src/customize/launch-automation-chat.ts)
+calls `createConversation` from api/agent-server.ts, i.e. `POST
+/api/conversations` with the laptop's agent profile. Enterprise has no such
+route; the request falls through to the web UI's static mount, which answers
+POST with 405.
+
+`launchAutomationChat` takes the connection and calls `startConversation`
+(overlay, src/enterprise/backend.ts): upstream's call for an agent-server, the
+app server's start task for Enterprise, with the template's prompt as the first
+message. `AutomationsScreen` passes the connection.
+
+To test: on Enterprise, Automations → pick a template. "Creating…" shows while
+the sandbox starts, then the chat opens with the template's prompt and the agent
+starts on it.
+Index: b/lib/openhands-mobile/src/customize/launch-automation-chat.ts
+===================================================================
+--- a/lib/openhands-mobile/src/customize/launch-automation-chat.ts
++++ b/lib/openhands-mobile/src/customize/launch-automation-chat.ts
+@@ -1,18 +1,17 @@
+-import { createConversation } from "../api/agent-server";
+ import type { ConversationSummary } from "../api/types";
++import { startConversation } from "../enterprise/backend";
++import type { StoredConnection } from "../storage/connection-store";
+ 
+ export async function launchAutomationChat(
+-  host: string,
+-  apiKey: string,
++  connection: StoredConnection,
+   prompt: string,
+ ): Promise<ConversationSummary> {
+-  const created = await createConversation(host, apiKey, prompt);
+-  const now = new Date().toISOString();
++  const created = await startConversation(connection, prompt);
+   return {
+-    id: created.id,
+-    title: created.title ?? "Create an automation",
+-    createdAt: now,
+-    updatedAt: now,
+-    executionStatus: null,
++    ...created,
++    title:
++      created.title && created.title !== "New conversation"
++        ? created.title
++        : "Create an automation",
+   };
+ }
+Index: b/lib/openhands-mobile/src/screens/AutomationsScreen.tsx
+===================================================================
+--- a/lib/openhands-mobile/src/screens/AutomationsScreen.tsx
++++ b/lib/openhands-mobile/src/screens/AutomationsScreen.tsx
+@@ -116,7 +116,7 @@ export function AutomationsScreen({
+     setError(null);
+     try {
+       openChat(
+-        await launchAutomationChat(connection.host, connection.apiKey, prompt),
++        await launchAutomationChat(connection, prompt),
+       );
+     } catch (caught) {
+       setError(

@@ -1,0 +1,3 @@
+[submodule "lib/openhands-mobile"]
+	path = lib/openhands-mobile
+	url = https://github.com/OpenHands/openhands-mobile.git

@@ -1,0 +1,141 @@
+Customize (skills, MCP, plugins) on Enterprise
+
+The Skills, MCP and Plugins screens fail on Enterprise: they read and write a
+local agent-server's settings, which the app server does not serve.
+
+At 47f815b the screens call src/api/settings.ts (`GET`/`PATCH /api/settings`),
+src/api/skills.ts (`POST /api/skills`) and src/api/plugins.ts
+(`/api/plugins/installed`) with the connection's host and key. Enterprise
+declares none of these routes (its routers are under /api/v1).
+
+The screens call the dispatcher in overlay src/enterprise/customize.ts with
+the connection. For an agent-server it calls upstream's functions unchanged.
+For Enterprise it does what Canvas's cloud services do:
+
+- settings: `GET /api/v1/settings` (flat `disabled_skills`, `mcp_config`,
+  marketplaces); skills on/off is the flat `disabled_skills` list on
+  `POST /api/v1/settings`.
+- skills: `GET /api/v1/skills/search`, all pages.
+- MCP on/off: the config read back with one server's `enabled` changed, as
+  `agent_settings_diff.mcp_config` (the server deep-merges and keeps redacted
+  secrets).
+- plugins: Enterprise has no per-user installed store (Canvas shows none on
+  cloud); the rows are the marketplaces: the instance's and the org's
+  (read-only) and the user's own, whose `auto_load` is the switch.
+
+To test: on Enterprise, Customize → Skills lists the server's skills and a
+switch survives a reload; MCP lists the configured servers and toggles them;
+Plugins lists the marketplaces, the user's own switchable, the org's refusing
+with a message.
+Index: b/lib/openhands-mobile/src/screens/McpScreen.tsx
+===================================================================
+--- a/lib/openhands-mobile/src/screens/McpScreen.tsx
++++ b/lib/openhands-mobile/src/screens/McpScreen.tsx
+@@ -1,7 +1,7 @@
+ import React from "react";
+ import { FlatList, Text } from "react-native";
+ import { AgentServerError } from "../api/http";
+-import { getAppSettings, setMcpServerEnabled } from "../api/settings";
++import { loadSettings, setMcpEnabled } from "../enterprise/customize";
+ import { useAppState } from "../context/app-state";
+ import {
+   mcpTransportLabel,
+@@ -28,7 +28,7 @@ export function McpScreen({
+     if (!connection) return;
+     setError(null);
+     try {
+-      const settings = await getAppSettings(connection.host, connection.apiKey);
++      const settings = await loadSettings(connection);
+       setServers(settings.mcpServers);
+     } catch (caught) {
+       setError(
+@@ -54,12 +54,7 @@ export function McpScreen({
+     );
+     setSaving(server.id);
+     try {
+-      await setMcpServerEnabled(
+-        connection.host,
+-        connection.apiKey,
+-        server.id,
+-        enabled,
+-      );
++      await setMcpEnabled(connection, server.id, enabled);
+     } catch (caught) {
+       setServers((current) =>
+         current.map((item) =>
+Index: b/lib/openhands-mobile/src/screens/PluginsScreen.tsx
+===================================================================
+--- a/lib/openhands-mobile/src/screens/PluginsScreen.tsx
++++ b/lib/openhands-mobile/src/screens/PluginsScreen.tsx
+@@ -1,11 +1,8 @@
+ import React from "react";
+ import { FlatList, Text } from "react-native";
+ import { AgentServerError } from "../api/http";
+-import {
+-  listInstalledPlugins,
+-  setPluginEnabled,
+-  type InstalledPlugin,
+-} from "../api/plugins";
++import type { InstalledPlugin } from "../api/plugins";
++import { loadPlugins, setPluginOn } from "../enterprise/customize";
+ import { useAppState } from "../context/app-state";
+ import { ModuleCard } from "../ui/module-card";
+ import { ToggleSwitch } from "../ui/toggle-switch";
+@@ -28,7 +25,7 @@ export function PluginsScreen({
+     if (!connection) return;
+     setError(null);
+     try {
+-      setPlugins(await listInstalledPlugins(connection.host, connection.apiKey));
++      setPlugins(await loadPlugins(connection));
+     } catch (caught) {
+       setError(
+         caught instanceof AgentServerError
+@@ -53,12 +50,7 @@ export function PluginsScreen({
+     );
+     setSaving(plugin.name);
+     try {
+-      await setPluginEnabled(
+-        connection.host,
+-        connection.apiKey,
+-        plugin.name,
+-        enabled,
+-      );
++      await setPluginOn(connection, plugin.name, enabled);
+     } catch (caught) {
+       setPlugins((current) =>
+         current.map((item) =>
+Index: b/lib/openhands-mobile/src/screens/SkillsScreen.tsx
+===================================================================
+--- a/lib/openhands-mobile/src/screens/SkillsScreen.tsx
++++ b/lib/openhands-mobile/src/screens/SkillsScreen.tsx
+@@ -1,8 +1,8 @@
+ import React from "react";
+ import { FlatList, Modal, Pressable, StyleSheet, Text, View } from "react-native";
+ import { AgentServerError } from "../api/http";
+-import { getAppSettings, saveSkillEnablement } from "../api/settings";
+-import { getSkills, type SkillInfo } from "../api/skills";
++import type { SkillInfo } from "../api/skills";
++import { loadSettings, loadSkills, saveSkills } from "../enterprise/customize";
+ import { useAppState } from "../context/app-state";
+ import {
+   isPublicSkillSource,
+@@ -43,8 +43,8 @@ export function SkillsScreen({
+     setError(null);
+     try {
+       const [nextSkills, settings] = await Promise.all([
+-        getSkills(connection.host, connection.apiKey),
+-        getAppSettings(connection.host, connection.apiKey),
++        loadSkills(connection),
++        loadSettings(connection),
+       ]);
+       setSkills(nextSkills);
+       setEnablement(settings.enablement);
+@@ -96,7 +96,7 @@ export function SkillsScreen({
+     setEnablement(next);
+     setSaving(skill.name);
+     try {
+-      await saveSkillEnablement(connection.host, connection.apiKey, next);
++      await saveSkills(connection, next);
+     } catch (caught) {
+       setEnablement(previous);
+       setError(
